@@ -120,6 +120,7 @@ void SolarmanMinimal::setup() {
 void SolarmanMinimal::dump_config() {
   ESP_LOGCONFIG(TAG, "Solarman:");
   ESP_LOGCONFIG(TAG, "  Serial: %" PRIu32, serial_);
+  ESP_LOGCONFIG(TAG, "  Polling: %s", enabled_ ? "enabled" : "disabled (waiting for set_enabled(true))");
   ESP_LOGCONFIG(TAG, "  Model: %s", model_cfg_ == MODEL_AUTO ? "auto (from register 0x0000)"
                                                              : MODEL_NAMES[model_cfg_]);
   ESP_LOGCONFIG(TAG, "  Sensors: %u, max block %u registers", (unsigned) bindings_.size(),
@@ -214,11 +215,61 @@ void SolarmanMinimal::loop() {
     return;  // no polling while a sweep owns the network
   }
 
+  if (!enabled_)
+    return;
+  if (kick_) {
+    // Just enabled: poll now rather than up to a whole update_interval later,
+    // so a failover takes seconds. loop() only runs after setup(), so this
+    // can never poll before the preferences are loaded.
+    kick_ = false;
+    if (!round_active_)
+      update();
+  }
   if (round_active_)
     round_step();
 }
 
+void SolarmanMinimal::set_enabled(bool en) {
+  if (en == enabled_)
+    return;  // idempotent: safe to call from an interval every few seconds
+  enabled_ = en;
+  if (en) {
+    kick_ = true;
+    ESP_LOGI(TAG, "Polling enabled");
+    return;
+  }
+  kick_ = false;
+  // Abandon a poll in progress: nothing more goes to the logger once this
+  // returns, apart from a read already inside read_registers() on this call
+  // stack (none - set_enabled() is never called from inside one).
+  round_active_ = false;
+  if (scan_fast_) {
+    scan_fast_ = false;
+    scan_state_ = SCAN_FAILED;
+    host_addr_ = scan_saved_host_;
+    serial_ = scan_saved_serial_;
+  }
+  ESP_LOGI(TAG, "Polling disabled - sensors keep their last value");
+}
+
+bool SolarmanMinimal::is_online() const {
+  if (!enabled_ || last_ok_ms_ == 0)
+    return false;
+  uint32_t window = 3 * this->get_update_interval();
+  if (window < 30000)
+    window = 30000;
+  return (millis() - last_ok_ms_) < window;
+}
+
+uint32_t SolarmanMinimal::seconds_since_success() const {
+  if (last_ok_ms_ == 0)
+    return UINT32_MAX;
+  return (millis() - last_ok_ms_) / 1000;
+}
+
 void SolarmanMinimal::update() {
+  if (!enabled_)
+    return;  // also covers component.suspend being ignored before setup
   if (!wifi::global_wifi_component->is_connected()) {
     ESP_LOGD(TAG, "WiFi down - skipping poll");
     return;
@@ -435,6 +486,7 @@ void SolarmanMinimal::round_step() {
     if (read_registers(blk.start, blk.count, blk.data)) {
       blk.fresh = true;
       blk.last_ok_poll = poll_count_;
+      last_ok_ms_ = millis();
       if (!round_any_ok_) {
         round_any_ok_ = true;
         consecutive_failures_ = 0;

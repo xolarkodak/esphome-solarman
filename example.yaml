@@ -14,7 +14,7 @@ esp32:
 
 external_components:
   # In your own config, use the published tag instead:
-  #   - source: github://xolarkodak/esphome-solarman@v0.7.1
+  #   - source: github://xolarkodak/esphome-solarman@v0.8.0
   #     components: [solarman_minimal]
   - source:
       type: local

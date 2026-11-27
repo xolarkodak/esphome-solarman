@@ -36,6 +36,7 @@ SolarmanMinimal = solarman_minimal_ns.class_("SolarmanMinimal", cg.PollingCompon
 CONF_HOST = "host"
 CONF_TCP_SCAN = "tcp_scan"
 CONF_SERIAL = "serial"
+CONF_ENABLED = "enabled"
 CONF_MODEL = "model"
 CONF_MAX_BLOCK_SIZE = "max_block_size"
 CONF_BATTERY_NOMINAL_VOLTAGE = "battery_nominal_voltage"
@@ -316,6 +317,10 @@ CONFIG_SCHEMA = cv.Schema(
         # Off by default: it is a scan of someone else's network and should be
         # a deliberate choice, not a surprise.
         cv.Optional(CONF_TCP_SCAN, default=False): cv.boolean,
+        # Start polling at boot (true) or wait for set_enabled(true) (false).
+        # For switching between data sources use id(...).set_enabled(), not
+        # component.suspend/resume - see solarman_minimal.h for why.
+        cv.Optional(CONF_ENABLED, default=True): cv.boolean,
         # Which register map. `auto` reads the device type from register 0x0000;
         # an unknown or unreadable type falls back to single_phase_lv.
         cv.Optional(CONF_MODEL, default="auto"): cv.enum(MODELS, lower=True),
@@ -342,6 +347,7 @@ async def to_code(config):
 
     cg.add(var.set_serial(config[CONF_SERIAL]))  # 0 = load from flash
     cg.add(var.set_tcp_scan(config[CONF_TCP_SCAN]))
+    cg.add(var.set_enabled(config[CONF_ENABLED]))
     cg.add(var.set_model(MODELS[config[CONF_MODEL]]))
     cg.add(var.set_max_block_size(config[CONF_MAX_BLOCK_SIZE]))
     cg.add(var.set_battery_nominal_voltage(config[CONF_BATTERY_NOMINAL_VOLTAGE]))

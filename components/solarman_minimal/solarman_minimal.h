@@ -244,6 +244,30 @@ class SolarmanMinimal : public PollingComponent {
     b.def[model].offset = offset;
     b.def[model].flags = flags;
   }
+  // ── Turning polling off and on ───────────────────────────────────────────
+  //
+  // Use this, not component.suspend / component.resume. Those two actions are
+  // silently ignored until the component has finished setup (ESPHome checks
+  // is_ready() and returns), and PollingComponent::call_setup() starts the
+  // poller anyway. A template switch restores its state at setup priority
+  // ~798, long before this component (AFTER_WIFI = 200) is ready - so a
+  // "polling" switch restored OFF at boot suspended nothing, and the component
+  // kept polling while the switch said OFF.
+  //
+  // set_enabled() is a plain flag that update() checks every time, so it works
+  // whenever it is called - from YAML at compile time (`enabled:`), from a
+  // switch restoring at boot, or from a lambda at runtime. Disabling also
+  // abandons a poll in progress; enabling starts one on the next loop() pass
+  // instead of waiting a whole update_interval.
+  void set_enabled(bool en);
+  bool is_enabled() const { return enabled_; }
+  // True while enabled and the last successful read is recent: within three
+  // update intervals, and never less than 30 s. This is what a failover
+  // decision should look at.
+  bool is_online() const;
+  // Seconds since the last successful read, UINT32_MAX if there never was one.
+  uint32_t seconds_since_success() const;
+
   void set_model(int8_t m) { model_cfg_ = m; }
   void set_max_block_size(uint8_t n) { max_block_size_ = n; }
   void set_battery_nominal_voltage(float v) { battery_nominal_voltage_ = v; }
@@ -354,6 +378,9 @@ class SolarmanMinimal : public PollingComponent {
   bool round_active_{false};
   bool round_any_ok_{false};
   size_t round_next_{0};
+  bool enabled_{true};
+  bool kick_{false};          // enabled again: poll on the next loop() pass
+  uint32_t last_ok_ms_{0};    // millis() of the last successful read, 0 = never
 
   sensor::Sensor *pv_power_{nullptr};  // sum of PV1..PV4
   sensor::Sensor *battery_capacity_energy_{nullptr};

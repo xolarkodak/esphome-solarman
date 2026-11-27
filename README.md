@@ -44,7 +44,7 @@ live installation. Custom sensors can only *read* a register, too.
 
 ```yaml
 external_components:
-  - source: github://xolarkodak/esphome-solarman@v0.7.1
+  - source: github://xolarkodak/esphome-solarman@v0.8.0
     components: [solarman_minimal]
 ```
 
@@ -172,6 +172,46 @@ variants take the high word first. `zero_is_unknown: true` publishes *unknown*
 instead of 0. Custom registers are merged into the same reads as the built-in
 ones, so a register next to the existing blocks costs nothing extra.
 
+### Switching polling off and on (RS485 + Wi-Fi failover)
+
+To use the Solarman logger as one of two sources - e.g. a wired RS485 link
+with Wi-Fi as the backup - switch the component with **`set_enabled()`**:
+
+```yaml
+solarman_minimal:
+  id: solarman
+  enabled: false          # start switched off; default true
+
+switch:
+  - platform: template
+    name: "Solarman polling"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - lambda: id(solarman).set_enabled(true);
+    turn_off_action:
+      - lambda: id(solarman).set_enabled(false);
+```
+
+**Do not use `component.suspend` / `component.resume` for this.** ESPHome
+ignores both actions until the component is ready, and starts the poller
+during setup anyway. A template switch restores its state at boot (setup
+priority ~798) long before `solarman_minimal` (200) is ready, so a switch
+restored OFF suspends nothing and the component keeps polling while the
+switch says OFF. `set_enabled()` is a flag checked on every poll, so it works
+at any time; enabling also polls straight away instead of waiting a whole
+`update_interval`.
+
+For the failover decision, `id(solarman).is_online()` is true while polling is
+enabled and the last successful read is recent (three update intervals, at
+least 30 s); `id(solarman).seconds_since_success()` gives the age. Disabled
+sensors keep their last value.
+
+[`example-dual-source.yaml`](example-dual-source.yaml) is a complete working
+example: RS485 and Wi-Fi, four policies on a select ("RS485, Wi-Fi backup",
+"Wi-Fi, RS485 backup", "RS485 only", "Wi-Fi only"), automatic failover, and
+screen sensors that follow the active source.
+
 ### Setting the serial at runtime
 
 Rather than hardcoding the serial, expose a text entity and let the user type it
@@ -244,6 +284,13 @@ Each poll reads its blocks **one per main-loop pass**, not all at once, so a
 slow logger holds up the screen for one read at a time.
 
 ## Changes in this fork
+
+### v0.8.0
+
+- **`set_enabled()` / `enabled:`** to switch polling off and on reliably;
+  `component.suspend` is silently ignored at boot (see above).
+- **`is_online()` / `seconds_since_success()`** for failover decisions.
+- **`example-dual-source.yaml`**: RS485 + Wi-Fi with automatic failover.
 
 ### v0.7.1
 
